@@ -4,6 +4,9 @@ import '../algorithms/knapsack.dart';
 import '../algorithms/route_optimizer.dart';
 import '../services/api_service.dart';
 import 'day_route_screen.dart';
+import '../algorithms/day_plan_optimizer.dart';
+import '../algorithms/route_matrix.dart';
+import 'route_map_screen.dart';
 
 class DayPlannerScreen extends StatefulWidget {
   final int? tripId;
@@ -30,6 +33,17 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
   final Map<String, double> scores = {};
 
   KnapsackResult? result;
+  DayPlanResult? optimizedDayPlan;
+
+  bool includeTravelTime = false;
+  bool isGeneratingPlan = false;
+  bool returnToStart = true;
+
+  String transportProfile = 'foot-walking';
+
+  String? startPointId;
+  String? endPointId;
+  String? generationError;
 
   bool isLoadingPlan = false;
   bool isSavingPlan = false;
@@ -40,7 +54,7 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
 
   bool get canPersistPlan => widget.tripId != null && widget.planDate != null;
 
-  bool get isBusy => isLoadingPlan || isSavingPlan;
+  bool get isBusy => isLoadingPlan || isSavingPlan || isGeneratingPlan;
 
   @override
   void initState() {
@@ -173,24 +187,140 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
   // GENEROWANIE PLANU - KNAPSACK
   // =====================================
 
-  void generatePlan() {
-    setState(() {
-      result = Knapsack.optimize(
-        attractions: attractionOptions,
-        availableMinutes: (availableHours * 60).round(),
-      );
+  Future<void> generatePlan() async {
+    if (isBusy) return;
 
+    if (!includeTravelTime) {
+      setState(() {
+        optimizedDayPlan = null;
+        generationError = null;
+
+        result = Knapsack.optimize(
+          attractions: attractionOptions,
+          availableMinutes: (availableHours * 60).round(),
+        );
+
+        isPlanSaved = false;
+        hasUnsavedChanges = true;
+      });
+
+      return;
+    }
+
+    setState(() {
+      isGeneratingPlan = true;
+      generationError = null;
+      result = null;
+      optimizedDayPlan = null;
       isPlanSaved = false;
       hasUnsavedChanges = true;
     });
+
+    try {
+      final points = allRoutePoints;
+
+      if (points.isEmpty) {
+        throw StateError('Brak atrakcji z poprawnymi współrzędnymi.');
+      }
+
+      if (points.length != attractionOptions.length) {
+        throw StateError('Nie wszystkie atrakcje mają poprawne współrzędne.');
+      }
+
+      if (points.length > 50) {
+        throw StateError(
+          'Aktualnie można planować trasę '
+          'dla maksymalnie 50 punktów.',
+        );
+      }
+
+      final pointsById = {for (final point in points) point.id: point};
+
+      final start = pointsById[startPointId] ?? points.first;
+
+      final end = returnToStart ? null : pointsById[endPointId];
+
+      if (!returnToStart && (end == null || end.id == start.id)) {
+        throw StateError('Wybierz inny punkt końcowy.');
+      }
+
+      final RouteMatrix matrix;
+
+      if (points.length == 1) {
+        matrix = RouteMatrix(
+          pointIds: [points.first.id],
+          distances: [
+            [0.0],
+          ],
+          durations: [
+            [0.0],
+          ],
+          profile: transportProfile,
+        );
+      } else {
+        final data = await ApiService.getRouteMatrix(
+          locations: points.map((point) {
+            return [point.longitude, point.latitude];
+          }).toList(),
+          profile: transportProfile,
+        );
+
+        matrix = RouteMatrix.fromJson(
+          pointIds: points.map((point) => point.id).toList(),
+          json: data,
+        );
+
+        if (matrix.profile != transportProfile) {
+          throw StateError('Niezgodny profil transportu.');
+        }
+      }
+
+      if (!mounted) return;
+
+      final plan = DayPlanOptimizer.optimize(
+        attractions: attractionOptions,
+        points: points,
+        matrix: matrix,
+        availableMinutes: (availableHours * 60).round(),
+        start: start,
+        end: end,
+        returnToStart: returnToStart,
+      );
+
+      setState(() {
+        optimizedDayPlan = plan;
+
+        result = KnapsackResult(
+          selectedAttractions: plan.selectedAttractions,
+          totalMinutes: plan.visitMinutes,
+          totalScore: plan.totalScore,
+        );
+
+        isPlanSaved = false;
+        hasUnsavedChanges = true;
+      });
+    } catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        generationError = 'Nie udało się wygenerować planu: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          isGeneratingPlan = false;
+        });
+      }
+    }
   }
 
   void invalidatePlan() {
     result = null;
+    optimizedDayPlan = null;
+    generationError = null;
     isPlanSaved = false;
     hasUnsavedChanges = true;
   }
-
   // =====================================
   // ZAPIS PLANU DO POSTGRESQL
   // =====================================
@@ -198,7 +328,7 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
   Future<void> savePlan() async {
     final plan = result;
 
-    if (!canPersistPlan || plan == null || isBusy) {
+    if (!canPersistPlan || plan == null || isBusy || optimizedDayPlan != null) {
       return;
     }
 
@@ -252,6 +382,36 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
         });
       }
     }
+  }
+
+  List<RoutePoint> get allRoutePoints {
+    final points = <RoutePoint>[];
+
+    for (final attraction in widget.attractions) {
+      final lat = double.tryParse(attraction['latitude']?.toString() ?? '');
+
+      final lon = double.tryParse(attraction['longitude']?.toString() ?? '');
+
+      if (lat == null ||
+          lon == null ||
+          !lat.isFinite ||
+          !lon.isFinite ||
+          lat.abs() > 90 ||
+          lon.abs() > 180) {
+        continue;
+      }
+
+      points.add(
+        RoutePoint(
+          id: attraction['id'].toString(),
+          name: attraction['name'].toString(),
+          latitude: lat,
+          longitude: lon,
+        ),
+      );
+    }
+
+    return points;
   }
 
   // =====================================
@@ -318,6 +478,190 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
     final remaining = minutes % 60;
 
     return '$hours godz. $remaining min';
+  }
+
+  Widget buildPlanningSettings() {
+    final points = allRoutePoints;
+
+    final startId = points.any((p) => p.id == startPointId)
+        ? startPointId
+        : points.isNotEmpty
+        ? points.first.id
+        : null;
+
+    final endPoints = points.where((point) => point.id != startId).toList();
+
+    final endId = endPoints.any((p) => p.id == endPointId) ? endPointId : null;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Metoda planowania',
+              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            ),
+
+            const SizedBox(height: 12),
+
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Uwzględnij czas przemieszczania'),
+              subtitle: Text(
+                includeTravelTime
+                    ? 'Rozszerzona optymalizacja planu'
+                    : 'Klasyczny problem plecakowy',
+              ),
+              value: includeTravelTime,
+              onChanged: isBusy
+                  ? null
+                  : (value) {
+                      setState(() {
+                        includeTravelTime = value;
+                        invalidatePlan();
+                      });
+                    },
+            ),
+
+            if (includeTravelTime) ...[
+              const Divider(),
+
+              const Text(
+                'Środek transportu',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+
+              const SizedBox(height: 12),
+
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final mode in [
+                    ('foot-walking', 'Pieszo', Icons.directions_walk),
+                    ('driving-car', 'Samochód', Icons.directions_car),
+                    ('cycling-regular', 'Rower', Icons.directions_bike),
+                  ])
+                    ChoiceChip(
+                      avatar: Icon(mode.$3, size: 18),
+                      label: Text(mode.$2),
+                      selected: transportProfile == mode.$1,
+                      onSelected: isBusy
+                          ? null
+                          : (selected) {
+                              if (!selected) return;
+
+                              setState(() {
+                                transportProfile = mode.$1;
+                                invalidatePlan();
+                              });
+                            },
+                    ),
+                ],
+              ),
+
+              const SizedBox(height: 20),
+
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Powrót do punktu początkowego'),
+                subtitle: Text(returnToStart ? 'Trasa A–A' : 'Trasa A–B'),
+                value: returnToStart,
+                onChanged: isBusy || points.length < 2
+                    ? null
+                    : (value) {
+                        setState(() {
+                          returnToStart = value;
+                          invalidatePlan();
+                        });
+                      },
+              ),
+
+              const SizedBox(height: 16),
+
+              DropdownButtonFormField<String>(
+                key: ValueKey('start-$startId'),
+                initialValue: startId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Punkt początkowy',
+                  border: OutlineInputBorder(),
+                  prefixIcon: Icon(Icons.trip_origin),
+                ),
+                items: points.map((point) {
+                  return DropdownMenuItem(
+                    value: point.id,
+                    child: Text(point.name, overflow: TextOverflow.ellipsis),
+                  );
+                }).toList(),
+                onChanged: isBusy
+                    ? null
+                    : (value) {
+                        setState(() {
+                          startPointId = value;
+
+                          if (endPointId == value) {
+                            endPointId = null;
+                          }
+
+                          invalidatePlan();
+                        });
+                      },
+              ),
+
+              if (!returnToStart) ...[
+                const SizedBox(height: 16),
+
+                DropdownButtonFormField<String>(
+                  key: ValueKey('end-$startId-$endId'),
+                  initialValue: endId,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Punkt końcowy',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.flag),
+                  ),
+                  items: endPoints.map((point) {
+                    return DropdownMenuItem(
+                      value: point.id,
+                      child: Text(point.name, overflow: TextOverflow.ellipsis),
+                    );
+                  }).toList(),
+                  onChanged: isBusy
+                      ? null
+                      : (value) {
+                          setState(() {
+                            endPointId = value;
+                            invalidatePlan();
+                          });
+                        },
+                ),
+              ],
+
+              const SizedBox(height: 12),
+
+              const Text(
+                'Wybrane punkty początkowe i końcowe '
+                'są obowiązkowymi elementami planu.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              ),
+
+              if (points.length != widget.attractions.length)
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Text(
+                    'Nie wszystkie atrakcje mają '
+                    'poprawne współrzędne.',
+                    style: TextStyle(color: Colors.orange),
+                  ),
+                ),
+            ],
+          ],
+        ),
+      ),
+    );
   }
 
   // =====================================
@@ -415,7 +759,11 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
     final plan = result!;
     final availableMinutes = (availableHours * 60).round();
 
-    final remainingMinutes = availableMinutes - plan.totalMinutes;
+    final optimized = optimizedDayPlan;
+
+    final remainingMinutes = optimized != null
+        ? optimized.remainingMinutes.floor()
+        : availableMinutes - plan.totalMinutes;
 
     final routePoints = selectedRoutePoints;
 
@@ -456,7 +804,22 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
               'Czas zwiedzania: '
               '${formatDuration(plan.totalMinutes)}',
             ),
+            if (optimized != null) ...[
+              Text(
+                'Czas przemieszczania: '
+                '${formatDuration(optimized.travelMinutes.ceil())}',
+              ),
 
+              Text(
+                'Łączny czas planu: '
+                '${formatDuration(optimized.totalMinutes.ceil())}',
+              ),
+
+              Text(
+                'Długość trasy: '
+                '${optimized.distanceKm.toStringAsFixed(2)} km',
+              ),
+            ],
             Text(
               'Pozostały czas: '
               '${formatDuration(remainingMinutes)}',
@@ -487,11 +850,26 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
 
             const SizedBox(height: 12),
 
-            const Text(
-              'Plan nie uwzględnia jeszcze czasu '
-              'przemieszczania się między atrakcjami.',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
+            if (optimized == null)
+              const Text(
+                'Plan nie uwzględnia jeszcze czasu '
+                'przemieszczania się między atrakcjami.',
+                style: TextStyle(fontSize: 12, color: Colors.grey),
+              )
+            else
+              const Row(
+                children: [
+                  Icon(Icons.check_circle, color: Colors.green),
+                  SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Plan mieści się w dostępnym czasie '
+                      'według macierzy OpenRouteService.',
+                      style: TextStyle(color: Colors.green),
+                    ),
+                  ),
+                ],
+              ),
 
             if (routePoints.length < plan.selectedAttractions.length)
               const Padding(
@@ -503,8 +881,16 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
               ),
 
             const SizedBox(height: 16),
-
-            if (canPersistPlan) ...[
+            if (canPersistPlan && optimized != null)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: Text(
+                  'Zapisywanie rozszerzonego planu '
+                  'nie jest jeszcze dostępne.',
+                  style: TextStyle(color: Colors.orange),
+                ),
+              ),
+            if (canPersistPlan && optimized == null) ...[
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
@@ -534,11 +920,33 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
             SizedBox(
               width: double.infinity,
               child: FilledButton.icon(
-                onPressed: routePoints.length >= 2 && !isBusy
+                onPressed: isBusy
+                    ? null
+                    : optimized != null
+                    ? optimized.route.length >= 2
+                          ? () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) => RouteMapScreen(
+                                    points: optimized.route,
+                                    profile: transportProfile,
+                                  ),
+                                ),
+                              );
+                            }
+                          : null
+                    : routePoints.length >= 2
                     ? optimizeSelectedRoute
                     : null,
-                icon: const Icon(Icons.route),
-                label: const Text('Optymalizuj wybraną trasę'),
+                icon: Icon(
+                  optimized != null ? Icons.map_outlined : Icons.route,
+                ),
+                label: Text(
+                  optimized != null
+                      ? 'Pokaż zaplanowaną trasę na mapie'
+                      : 'Optymalizuj wybraną trasę',
+                ),
               ),
             ),
           ],
@@ -639,6 +1047,10 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
                   ),
                 ),
 
+                const SizedBox(height: 16),
+
+                buildPlanningSettings(),
+
                 const SizedBox(height: 24),
 
                 const Text(
@@ -663,9 +1075,30 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
                   onPressed: widget.attractions.isNotEmpty && !isBusy
                       ? generatePlan
                       : null,
-                  icon: const Icon(Icons.calendar_month),
-                  label: const Text('Wygeneruj plan zwiedzania'),
+                  icon: isGeneratingPlan
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.calendar_month),
+                  label: Text(
+                    isGeneratingPlan
+                        ? 'Optymalizowanie planu...'
+                        : 'Wygeneruj plan zwiedzania',
+                  ),
                 ),
+
+                if (generationError != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: Text(
+                      generationError!,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  ),
 
                 const SizedBox(height: 24),
 

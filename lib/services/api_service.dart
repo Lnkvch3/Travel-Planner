@@ -2,7 +2,10 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 class ApiService {
-  static const String baseUrl = 'http://10.0.2.2:8001';
+  static const String baseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://10.0.2.2:8001',
+  );
   static http.Client client = http.Client();
 
   static Future<List<dynamic>> getTrips() async {
@@ -231,6 +234,58 @@ class ApiService {
       throw Exception(
         'Nie udało się pobrać szczegółów '
         '(kod ${response.statusCode})',
+      );
+    }
+
+    return Map<String, dynamic>.from(
+      jsonDecode(utf8.decode(response.bodyBytes)) as Map,
+    );
+  }
+
+  static Future<Map<String, dynamic>> getRouteMatrix({
+    required List<List<double>> locations,
+    String profile = 'foot-walking',
+  }) async {
+    final uri = Uri.parse('$baseUrl/routes/matrix');
+
+    final response = await client
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'locations': locations, 'profile': profile}),
+        )
+        .timeout(const Duration(seconds: 45));
+
+    if (response.statusCode != 200) {
+      throw Exception(
+        'Nie udało się pobrać macierzy tras '
+        '(kod ${response.statusCode}).',
+      );
+    }
+
+    return Map<String, dynamic>.from(
+      jsonDecode(utf8.decode(response.bodyBytes)) as Map,
+    );
+  }
+
+  static Future<Map<String, dynamic>> getRouteDirections({
+    required List<List<double>> locations,
+    String profile = 'foot-walking',
+  }) async {
+    final uri = Uri.parse('$baseUrl/routes/directions');
+
+    final response = await client
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'locations': locations, 'profile': profile}),
+        )
+        .timeout(const Duration(seconds: 45));
+
+    if (response.statusCode != 200) {
+      throw Exception(
+        'Nie udało się pobrać przebiegu trasy '
+        '(kod ${response.statusCode}).',
       );
     }
 

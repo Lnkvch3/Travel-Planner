@@ -1,6 +1,11 @@
 import os
 import time
 import httpx
+from pydantic import BaseModel
+from services.openrouteservice_service import (
+    get_route_matrix,
+    get_route_directions,
+)
 from road_network import fetch_road_network
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -974,4 +979,108 @@ def get_road_network(
         raise HTTPException(
             status_code=502,
             detail="Otrzymano niepełne dane sieci dróg.",
+        )
+    
+# =====================================
+# MACIERZ ODLEGŁOŚCI I CZASÓW
+# OpenRouteService Matrix API
+# =====================================
+
+class RouteMatrixRequest(BaseModel):
+    locations: list[list[float]]
+    profile: str = "foot-walking"
+
+
+@app.post("/routes/matrix")
+def route_matrix(request: RouteMatrixRequest):
+    try:
+        return get_route_matrix(
+            locations=request.locations,
+            profile=request.profile,
+        )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        )
+
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail="Przekroczono czas oczekiwania na OpenRouteService",
+        )
+
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code == 429:
+            raise HTTPException(
+                status_code=429,
+                detail="Przekroczono limit zapytań OpenRouteService",
+            )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Błąd odpowiedzi OpenRouteService",
+        )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=502,
+            detail="Brak połączenia z OpenRouteService",
+        )
+
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error),
+        )
+
+class RouteDirectionsRequest(BaseModel):
+    locations: list[list[float]]
+    profile: str = "foot-walking"
+
+
+@app.post("/routes/directions")
+def route_directions(request: RouteDirectionsRequest):
+
+    try:
+        return get_route_directions(
+            locations=request.locations,
+            profile=request.profile,
+        )
+
+    except ValueError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error),
+        )
+
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail="Przekroczono czas oczekiwania na OpenRouteService",
+        )
+
+    except httpx.HTTPStatusError as error:
+        if error.response.status_code == 429:
+            raise HTTPException(
+                status_code=429,
+                detail="Przekroczono limit zapytan OpenRouteService",
+            )
+
+        raise HTTPException(
+            status_code=502,
+            detail="Nie udalo sie pobrac geometrii trasy",
+        )
+
+    except httpx.RequestError:
+        raise HTTPException(
+            status_code=502,
+            detail="Brak polaczenia z OpenRouteService",
+        )
+
+    except RuntimeError as error:
+        raise HTTPException(
+            status_code=503,
+            detail=str(error),
         )
