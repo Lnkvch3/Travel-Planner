@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 from sqlalchemy import (
     Column, Integer, String, Text, Date, DateTime,
     ForeignKey, Numeric, UniqueConstraint,
-    CheckConstraint
+    CheckConstraint, Boolean, Float
 )
 from sqlalchemy.orm import relationship
 
@@ -145,7 +145,50 @@ class DayPlan(Base):
         default=360,
         server_default="360"
     )
+    include_travel_time = Column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default="false"
+    )
 
+    transport_profile = Column(
+        String(30),
+        nullable=True
+    )
+
+    return_to_start = Column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default="true"
+    )
+
+    start_attraction_id = Column(
+        Integer,
+        ForeignKey("attractions.id", ondelete="SET NULL"),
+        nullable=True
+    )
+
+    end_attraction_id = Column(
+        Integer,
+        ForeignKey("attractions.id", ondelete="SET NULL"),
+        nullable=True
+    )
+
+    travel_seconds = Column(
+        Float,
+        nullable=False,
+        default=0.0,
+        server_default="0"
+    )
+
+    distance_km = Column(
+        Float,
+        nullable=False,
+        default=0.0,
+        server_default="0"
+    )
     created_at = Column(
         DateTime(timezone=True),
         default=lambda: datetime.now(timezone.utc),

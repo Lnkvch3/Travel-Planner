@@ -108,7 +108,12 @@ class ApiService {
     if (response.statusCode == 404) {
       return null;
     }
-
+    if (response.statusCode == 409) {
+      throw Exception(
+        'Zapisany plan jest nieaktualny. '
+        'Wygeneruj plan ponownie.',
+      );
+    }
     throw Exception('Błąd pobierania planu dnia: ${response.statusCode}');
   }
   // =====================================
@@ -121,6 +126,13 @@ class ApiService {
     required int availableMinutes,
     required List<Map<String, dynamic>> preferences,
     required List<int> selectedAttractionIds,
+    bool includeTravelTime = false,
+    String? transportProfile,
+    bool returnToStart = true,
+    int? startAttractionId,
+    int? endAttractionId,
+    double travelSeconds = 0.0,
+    double distanceKm = 0.0,
   }) async {
     final uri = Uri.parse('$baseUrl/trips/$tripId/day-plans/$planDate');
 
@@ -132,6 +144,13 @@ class ApiService {
             'available_minutes': availableMinutes,
             'preferences': preferences,
             'selected_attraction_ids': selectedAttractionIds,
+            'include_travel_time': includeTravelTime,
+            'transport_profile': transportProfile,
+            'return_to_start': returnToStart,
+            'start_attraction_id': startAttractionId,
+            'end_attraction_id': endAttractionId,
+            'travel_seconds': travelSeconds,
+            'distance_km': distanceKm,
           }),
         )
         .timeout(const Duration(seconds: 30));
@@ -146,6 +165,10 @@ class ApiService {
         'Niepoprawny plan dnia. Sprawdź dostępny czas '
         'i aktualną listę atrakcji.',
       );
+    }
+
+    if (response.statusCode == 409) {
+      throw Exception('Plan jest nieaktualny. Wygeneruj go ponownie.');
     }
 
     throw Exception('Błąd zapisywania planu dnia: ${response.statusCode}');

@@ -379,6 +379,30 @@ def build_day_plan_response(
         attraction_map[attraction_id].priority
         for attraction_id in selected_ids
     )
+        # Sprawdzenie aktualności zapisanej trasy
+    if plan.include_travel_time:
+        if (
+            not selected_ids
+            or plan.start_attraction_id is None
+            or plan.end_attraction_id is None
+            or selected_ids[0] != plan.start_attraction_id
+            or (
+                not plan.return_to_start
+                and selected_ids[-1] != plan.end_attraction_id
+            )
+            or len(selected_ids) != len(plan.items)
+            or (
+                total_minutes * 60 + plan.travel_seconds
+                > plan.available_minutes * 60
+            )
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Zapisany plan jest nieaktualny. "
+                    "Wygeneruj plan ponownie."
+                )
+            )
 
     return DayPlanResponse(
         id=plan.id,
@@ -388,9 +412,15 @@ def build_day_plan_response(
         preferences=preferences,
         selected_attraction_ids=selected_ids,
         total_minutes=total_minutes,
-        total_score=total_score
+        total_score=total_score,
+        include_travel_time=plan.include_travel_time,
+        transport_profile=plan.transport_profile,
+        return_to_start=plan.return_to_start,
+        start_attraction_id=plan.start_attraction_id,
+        end_attraction_id=plan.end_attraction_id,
+        travel_seconds=plan.travel_seconds,
+        distance_km=plan.distance_km
     )
-
 @app.get(
     "/trips/{trip_id}/day-plans/{plan_date}",
     response_model=DayPlanResponse
@@ -522,7 +552,14 @@ def save_day_plan(
         # ale nie samych atrakcji
         plan.items.clear()
         db.flush()
-
+    # Zapis parametrów zoptymalizowanej trasy
+    plan.include_travel_time = data.include_travel_time
+    plan.transport_profile = data.transport_profile
+    plan.return_to_start = data.return_to_start
+    plan.start_attraction_id = data.start_attraction_id
+    plan.end_attraction_id = data.end_attraction_id
+    plan.travel_seconds = data.travel_seconds
+    plan.distance_km = data.distance_km
     # Zapis nowej listy wybranych atrakcji
     for position, attraction_id in enumerate(
         data.selected_attraction_ids

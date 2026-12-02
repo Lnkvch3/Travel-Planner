@@ -1,6 +1,7 @@
 
 from datetime import date
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from typing import Literal
 
 
 class TripCreate(BaseModel):
@@ -109,8 +110,42 @@ class DayPlanSave(BaseModel):
 
     selected_attraction_ids: list[int]
 
+    include_travel_time: bool = False
+
+    transport_profile: Literal[
+        "foot-walking",
+        "foot-hiking",
+        "driving-car",
+        "cycling-regular"
+    ] | None = None
+
+    return_to_start: bool = True
+
+    start_attraction_id: int | None = Field(
+        default=None,
+        gt=0
+    )
+
+    end_attraction_id: int | None = Field(
+        default=None,
+        gt=0
+    )
+
+    travel_seconds: float = Field(
+        default=0,
+        ge=0,
+        allow_inf_nan=False
+    )
+
+    distance_km: float = Field(
+        default=0,
+        ge=0,
+        allow_inf_nan=False
+    )
+
     @model_validator(mode="after")
     def validate_plan(self):
+
         preference_ids = [
             item.attraction_id
             for item in self.preferences
@@ -138,14 +173,81 @@ class DayPlanSave(BaseModel):
                 "Brakuje preferencji dla wybranych atrakcji"
             )
 
-        total_minutes = sum(
+        visit_minutes = sum(
             preferences[attraction_id].duration_minutes
             for attraction_id in selected
         )
 
-        if total_minutes > self.available_minutes:
+        if self.include_travel_time:
+
+            if self.transport_profile is None:
+                raise ValueError(
+                    "Wybierz środek transportu"
+                )
+
+            if self.start_attraction_id is None:
+                raise ValueError(
+                    "Wybierz punkt początkowy"
+                )
+
+            if not selected:
+                raise ValueError(
+                    "Plan musi zawierać przynajmniej jedną atrakcję"
+                )
+
+            if selected[0] != self.start_attraction_id:
+                raise ValueError(
+                    "Pierwsza atrakcja musi być punktem początkowym"
+                )
+
+            if self.return_to_start:
+
+                if self.end_attraction_id not in (
+                    None,
+                    self.start_attraction_id
+                ):
+                    raise ValueError(
+                        "Trasa zamknięta musi kończyć się w punkcie startowym"
+                    )
+
+                self.end_attraction_id = self.start_attraction_id
+
+            else:
+
+                if self.end_attraction_id is None:
+                    raise ValueError(
+                        "Wybierz punkt końcowy"
+                    )
+
+                if self.end_attraction_id == self.start_attraction_id:
+                    raise ValueError(
+                        "Punkty początkowy i końcowy muszą być różne"
+                    )
+
+                if selected[-1] != self.end_attraction_id:
+                    raise ValueError(
+                        "Ostatnia atrakcja musi być punktem końcowym"
+                    )
+
+            total_seconds = (
+                visit_minutes * 60
+                + self.travel_seconds
+            )
+
+        else:
+
+            self.transport_profile = None
+            self.start_attraction_id = None
+            self.end_attraction_id = None
+            self.return_to_start = True
+            self.travel_seconds = 0
+            self.distance_km = 0
+
+            total_seconds = visit_minutes * 60
+
+        if total_seconds > self.available_minutes * 60:
             raise ValueError(
-                "Plan przekracza dostępny czas zwiedzania"
+                "Plan przekracza dostępny czas"
             )
 
         return self

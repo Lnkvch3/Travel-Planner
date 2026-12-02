@@ -134,50 +134,102 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
 
   void applySavedPlan(Map<String, dynamic> data) {
     final preferences = data['preferences'] as List<dynamic>;
-
     final selectedIds = (data['selected_attraction_ids'] as List<dynamic>)
         .map((id) => id.toString())
         .toList();
-
-    setState(() {
-      availableHours = (data['available_minutes'] as num).toDouble() / 60;
-
-      for (final preference in preferences) {
-        final id = preference['attraction_id'].toString();
-
-        if (!durations.containsKey(id)) continue;
-
-        durations[id] = (preference['duration_minutes'] as num).toInt();
-
-        scores[id] = (preference['priority'] as num).toDouble();
+    final minutes = (data['available_minutes'] as num).toInt();
+    final extended = data['include_travel_time'] as bool? ?? false;
+    final profile = data['transport_profile'] as String? ?? 'foot-walking';
+    final closed = data['return_to_start'] as bool? ?? true;
+    final start = data['start_attraction_id']?.toString();
+    final end = data['end_attraction_id']?.toString();
+    final restoredDurations = Map<String, int>.from(durations);
+    final restoredScores = Map<String, double>.from(scores);
+    for (final preference in preferences) {
+      final id = preference['attraction_id'].toString();
+      if (!restoredDurations.containsKey(id)) continue;
+      restoredDurations[id] = (preference['duration_minutes'] as num).toInt();
+      restoredScores[id] = (preference['priority'] as num).toDouble();
+    }
+    final options = <String, AttractionOption>{};
+    for (final attraction in widget.attractions) {
+      final id = attraction['id'].toString();
+      options[id] = AttractionOption(
+        id: id,
+        name: attraction['name'].toString(),
+        durationMinutes: restoredDurations[id]!,
+        score: restoredScores[id]!,
+      );
+    }
+    final selected = <AttractionOption>[];
+    for (final id in selectedIds) {
+      final option = options[id];
+      if (option == null) {
+        throw StateError('Zapisany plan zawiera nieaktualne atrakcje.');
       }
-
-      final optionsById = {
-        for (final option in attractionOptions) option.id: option,
-      };
-
-      final selected = <AttractionOption>[];
-
+      selected.add(option);
+    }
+    final visitMinutes = selected.fold<int>(
+      0,
+      (sum, a) => sum + a.durationMinutes,
+    );
+    final totalScore = selected.fold<double>(0, (sum, a) => sum + a.score);
+    DayPlanResult? restored;
+    if (extended) {
+      final points = {for (final point in allRoutePoints) point.id: point};
+      final route = <RoutePoint>[];
       for (final id in selectedIds) {
-        final option = optionsById[id];
-
-        if (option != null) {
-          selected.add(option);
+        final point = points[id];
+        if (point == null) {
+          throw StateError(
+            'Nie można odtworzyć współrzędnych zapisanej trasy.',
+          );
         }
+        route.add(point);
       }
-
+      if (route.isEmpty || start == null || route.first.id != start) {
+        throw StateError('Niepoprawny punkt początkowy zapisanej trasy.');
+      }
+      if (closed) {
+        if (end != start) throw StateError('Niepoprawna trasa zamknięta.');
+        if (route.length > 1) route.add(route.first);
+      } else if (end == null || end == start || route.last.id != end) {
+        throw StateError('Niepoprawny punkt końcowy zapisanej trasy.');
+      }
+      restored = DayPlanResult(
+        selectedAttractions: selected,
+        route: route,
+        visitMinutes: visitMinutes,
+        travelSeconds: (data['travel_seconds'] as num?)?.toDouble() ?? 0.0,
+        distanceKm: (data['distance_km'] as num?)?.toDouble() ?? 0.0,
+        totalScore: totalScore,
+        availableMinutes: minutes,
+      );
+      if (!restored.isFeasible) {
+        throw StateError('Zapisany plan przekracza dostępny czas.');
+      }
+    }
+    setState(() {
+      availableHours = minutes / 60;
+      durations
+        ..clear()
+        ..addAll(restoredDurations);
+      scores
+        ..clear()
+        ..addAll(restoredScores);
+      includeTravelTime = extended;
+      transportProfile = profile;
+      returnToStart = closed;
+      startPointId = start;
+      endPointId = closed ? null : end;
       result = KnapsackResult(
         selectedAttractions: selected,
-        totalMinutes: selected.fold<int>(
-          0,
-          (sum, attraction) => sum + attraction.durationMinutes,
-        ),
-        totalScore: selected.fold<double>(
-          0,
-          (sum, attraction) => sum + attraction.score,
-        ),
+        totalMinutes: visitMinutes,
+        totalScore: totalScore,
       );
-
+      optimizedDayPlan = restored;
+      generationError = null;
+      loadError = null;
       isPlanSaved = true;
       hasUnsavedChanges = false;
     });
@@ -321,14 +373,15 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
     isPlanSaved = false;
     hasUnsavedChanges = true;
   }
+
   // =====================================
   // ZAPIS PLANU DO POSTGRESQL
   // =====================================
-
   Future<void> savePlan() async {
     final plan = result;
+    final optimized = optimizedDayPlan;
 
-    if (!canPersistPlan || plan == null || isBusy || optimizedDayPlan != null) {
+    if (!canPersistPlan || plan == null || isBusy) {
       return;
     }
 
@@ -351,12 +404,36 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
           .map((attraction) => int.parse(attraction.id))
           .toList();
 
+      final isExtended = optimized != null;
+
+      int? savedStartId;
+      int? savedEndId;
+
+      if (optimized != null) {
+        if (optimized.route.isEmpty || !optimized.isFeasible) {
+          throw StateError('Niepoprawna trasa do zapisania.');
+        }
+
+        savedStartId = int.parse(optimized.route.first.id);
+
+        savedEndId = returnToStart
+            ? savedStartId
+            : int.parse(optimized.route.last.id);
+      }
+
       final savedPlan = await ApiService.saveDayPlan(
         tripId: widget.tripId!,
         planDate: widget.planDate!,
         availableMinutes: (availableHours * 60).round(),
         preferences: preferences,
         selectedAttractionIds: selectedIds,
+        includeTravelTime: isExtended,
+        transportProfile: isExtended ? transportProfile : null,
+        returnToStart: isExtended ? returnToStart : true,
+        startAttractionId: savedStartId,
+        endAttractionId: savedEndId,
+        travelSeconds: optimized?.travelSeconds ?? 0.0,
+        distanceKm: optimized?.distanceKm ?? 0.0,
       );
 
       if (!mounted) return;
@@ -881,16 +958,7 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
               ),
 
             const SizedBox(height: 16),
-            if (canPersistPlan && optimized != null)
-              const Padding(
-                padding: EdgeInsets.only(bottom: 12),
-                child: Text(
-                  'Zapisywanie rozszerzonego planu '
-                  'nie jest jeszcze dostępne.',
-                  style: TextStyle(color: Colors.orange),
-                ),
-              ),
-            if (canPersistPlan && optimized == null) ...[
+            if (canPersistPlan) ...[
               SizedBox(
                 width: double.infinity,
                 child: OutlinedButton.icon(
