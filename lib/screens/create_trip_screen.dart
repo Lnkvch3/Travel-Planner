@@ -2,163 +2,180 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 
 class CreateTripScreen extends StatefulWidget {
-  const CreateTripScreen({super.key});
+  final Map<String, dynamic>? trip;
+  const CreateTripScreen({super.key, this.trip});
 
   @override
   State<CreateTripScreen> createState() => _CreateTripScreenState();
 }
 
 class _CreateTripScreenState extends State<CreateTripScreen> {
-  final _formKey = GlobalKey<FormState>();
-  final _titleController = TextEditingController();
-  final _destinationController = TextEditingController();
-  final _descriptionController = TextEditingController();
+  final form = GlobalKey<FormState>();
+  final title = TextEditingController();
+  final destination = TextEditingController();
+  final description = TextEditingController();
+  DateTimeRange? dates;
+  bool saving = false;
+  bool get editing => widget.trip != null;
 
-  DateTime? _startDate;
-  DateTime? _endDate;
-  bool _isSaving = false;
+  @override
+  void initState() {
+    super.initState();
+    final trip = widget.trip;
+    if (trip == null) return;
+    title.text = trip['title'] as String;
+    destination.text = trip['destination'] as String;
+    description.text = trip['description'] as String? ?? '';
+    dates = DateTimeRange(
+      start: DateTime.parse(trip['start_date'] as String),
+      end: DateTime.parse(trip['end_date'] as String),
+    );
+  }
 
   @override
   void dispose() {
-    _titleController.dispose();
-    _destinationController.dispose();
-    _descriptionController.dispose();
+    title.dispose();
+    destination.dispose();
+    description.dispose();
     super.dispose();
   }
 
-  Future<void> _selectDates() async {
-    final dates = await showDateRangePicker(
+  String iso(DateTime d) => d.toIso8601String().split('T').first;
+  String display(DateTime d) => iso(d).split('-').reversed.join('.');
+
+  Future<void> selectDates() async {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final start = dates?.start ?? today;
+    final end = dates?.end ?? today;
+    final upper = DateTime(today.year + 15, 12, 31);
+    final range = await showDateRangePicker(
       context: context,
-      firstDate: DateTime.now(),
-      lastDate: DateTime(2035),
-      initialDateRange: _startDate != null && _endDate != null
-          ? DateTimeRange(start: _startDate!, end: _endDate!)
-          : null,
+      initialDateRange: dates,
+      firstDate: start.isBefore(today) ? start : today,
+      lastDate: end.isAfter(upper) ? end : upper,
     );
-
-    if (dates != null) {
-      setState(() {
-        _startDate = dates.start;
-        _endDate = dates.end;
-      });
-    }
+    if (mounted && range != null) setState(() => dates = range);
   }
 
-  String _formatDate(DateTime date) {
-    return '${date.year}-'
-        '${date.month.toString().padLeft(2, '0')}-'
-        '${date.day.toString().padLeft(2, '0')}';
-  }
-
-  Future<void> _saveTrip() async {
-    if (!_formKey.currentState!.validate()) return;
-
-    if (_startDate == null || _endDate == null) {
+  Future<void> save() async {
+    if (saving || !form.currentState!.validate()) return;
+    final range = dates;
+    if (range == null) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('Wybierz daty podróży')));
       return;
     }
-
-    setState(() => _isSaving = true);
-
+    setState(() => saving = true);
     try {
-      await ApiService.createTrip(
-        title: _titleController.text.trim(),
-        destination: _destinationController.text.trim(),
-        startDate: _formatDate(_startDate!),
-        endDate: _formatDate(_endDate!),
-        description: _descriptionController.text.trim(),
-      );
-
+      final trip = widget.trip;
+      if (trip == null) {
+        await ApiService.createTrip(
+          title: title.text.trim(),
+          destination: destination.text.trim(),
+          description: description.text.trim(),
+          startDate: iso(range.start),
+          endDate: iso(range.end),
+        );
+      } else {
+        await ApiService.updateTrip(
+          tripId: trip['id'] as int,
+          title: title.text.trim(),
+          destination: destination.text.trim(),
+          description: description.text.trim(),
+          startDate: iso(range.start),
+          endDate: iso(range.end),
+        );
+      }
       if (!mounted) return;
+      setState(() => saving = false);
       Navigator.pop(context, true);
     } catch (e) {
       if (!mounted) return;
-
+      setState(() => saving = false);
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Nie udało się zapisać podróży: $e')),
+        SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
       );
-    } finally {
-      if (mounted) {
-        setState(() => _isSaving = false);
-      }
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(title: const Text('Nowa podróż')),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Form(
-          key: _formKey,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    final range = dates;
+    return PopScope(
+      canPop: !saving,
+      child: Scaffold(
+        appBar: AppBar(title: Text(editing ? 'Edytuj podróż' : 'Nowa podróż')),
+        body: Form(
+          key: form,
+          child: ListView(
+            padding: const EdgeInsets.all(24),
             children: [
-              const Text(
-                'Zaplanuj nową podróż',
-                style: TextStyle(fontSize: 26, fontWeight: FontWeight.bold),
+              Text(
+                editing ? 'Dane podróży' : 'Zaplanuj nową podróż',
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
               const SizedBox(height: 24),
-
               TextFormField(
-                controller: _titleController,
+                controller: title,
+                enabled: !saving,
+                maxLength: 200,
                 decoration: const InputDecoration(
                   labelText: 'Nazwa podróży',
                   border: OutlineInputBorder(),
                 ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Podaj nazwę podróży'
-                    : null,
+                validator: (v) =>
+                    (v ?? '').trim().isEmpty ? 'Podaj nazwę podróży' : null,
               ),
-              const SizedBox(height: 16),
-
+              const SizedBox(height: 12),
               TextFormField(
-                controller: _destinationController,
+                controller: destination,
+                enabled: !saving,
+                maxLength: 200,
                 decoration: const InputDecoration(
                   labelText: 'Dokąd jedziesz?',
                   border: OutlineInputBorder(),
                 ),
-                validator: (value) => value == null || value.trim().isEmpty
-                    ? 'Podaj miejsce docelowe'
-                    : null,
+                validator: (v) =>
+                    (v ?? '').trim().isEmpty ? 'Podaj miejsce docelowe' : null,
               ),
-              const SizedBox(height: 16),
-
               OutlinedButton.icon(
-                onPressed: _selectDates,
+                onPressed: saving ? null : selectDates,
                 icon: const Icon(Icons.calendar_month),
                 label: Text(
-                  _startDate == null
+                  range == null
                       ? 'Wybierz daty podróży'
-                      : '${_formatDate(_startDate!)} – '
-                            '${_formatDate(_endDate!)}',
+                      : '${display(range.start)} – ${display(range.end)}',
                 ),
               ),
+              if (editing)
+                const Text(
+                  'Termin musi obejmować wszystkie zapisane atrakcje i plany dnia.',
+                ),
               const SizedBox(height: 16),
-
               TextFormField(
-                controller: _descriptionController,
+                controller: description,
+                enabled: !saving,
                 maxLines: 3,
                 decoration: const InputDecoration(
                   labelText: 'Opis (opcjonalnie)',
                   border: OutlineInputBorder(),
                 ),
               ),
-              const SizedBox(height: 32),
-
+              const SizedBox(height: 24),
               FilledButton.icon(
-                onPressed: _isSaving ? null : _saveTrip,
-                icon: _isSaving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.add),
-                label: Text(_isSaving ? 'Zapisywanie...' : 'Utwórz podróż'),
+                onPressed: saving ? null : save,
+                icon: Icon(editing ? Icons.save_outlined : Icons.add),
+                label: Text(
+                  saving
+                      ? 'Zapisywanie...'
+                      : editing
+                      ? 'Zapisz zmiany'
+                      : 'Utwórz podróż',
+                ),
               ),
             ],
           ),

@@ -50,12 +50,11 @@ class _MainNavigationState extends State<MainNavigation> {
   int _selectedIndex = 0;
 
   List<Widget> get _screens => [
-    const HomeScreen(),
-    const TripsScreen(),
-    const ItineraryScreen(),
+    HomeScreen(active: _selectedIndex == 0),
+    TripsScreen(active: _selectedIndex == 1),
+    ItineraryScreen(active: _selectedIndex == 2),
     ExpensesScreen(active: _selectedIndex == 3),
   ];
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(

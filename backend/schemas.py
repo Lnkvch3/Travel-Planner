@@ -296,3 +296,17 @@ class ExpenseResponse(ExpenseCreate):
     trip_id: int
 
     model_config = ConfigDict(from_attributes=True)
+
+class AttractionEdit(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    description: str | None = None
+    visit_date: date
+
+    @model_validator(mode="after")
+    def validate_attraction(self):
+        self.name = self.name.strip()
+
+        if not self.name:
+            raise ValueError("Nazwa atrakcji nie może być pusta")
+
+        return self

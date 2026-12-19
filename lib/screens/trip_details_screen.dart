@@ -133,16 +133,14 @@ class TripDetailsScreen extends StatelessWidget {
               builder: (context) => TripRouteScreen(trip: trip),
             ),
           );
-        } else if (title == 'Wydatki' || title == 'Rozliczenia') {
+        } else if (title == 'Uczestnicy' ||
+            title == 'Wydatki' ||
+            title == 'Rozliczenia') {
           Navigator.push(
             context,
             MaterialPageRoute(
               builder: (context) => TripExpensesScreen(trip: trip),
             ),
-          );
-        } else {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Sekcja "$title" będzie dostępna wkrótce.')),
           );
         }
       },

@@ -422,4 +422,43 @@ class ApiService {
   }) async {
     await _expenseRequest('DELETE', '/trips/$tripId/expenses/$expenseId');
   }
+
+  static Future<void> updateTrip({
+    required int tripId,
+    required String title,
+    required String destination,
+    required String startDate,
+    required String endDate,
+    String? description,
+  }) async {
+    await _expenseRequest(
+      'PUT',
+      '/trips/$tripId',
+      body: {
+        'title': title,
+        'destination': destination,
+        'start_date': startDate,
+        'end_date': endDate,
+        'description': description,
+      },
+    );
+  }
+
+  static Future<void> deleteTrip({required int tripId}) async {
+    await _expenseRequest('DELETE', '/trips/$tripId');
+  }
+
+  static Future<void> updateAttraction({
+    required int tripId,
+    required int attractionId,
+    required String name,
+    required String visitDate,
+    String? description,
+  }) async {
+    await _expenseRequest(
+      'PATCH',
+      '/trips/$tripId/attractions/$attractionId',
+      body: {'name': name, 'description': description, 'visit_date': visitDate},
+    );
+  }
 }

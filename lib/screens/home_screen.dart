@@ -1,52 +1,46 @@
 import 'package:flutter/material.dart';
-
 import '../services/api_service.dart';
 import 'create_trip_screen.dart';
 import 'trip_details_screen.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  final bool active;
+  const HomeScreen({super.key, this.active = true});
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  late Future<List<dynamic>> _tripsFuture;
+  late Future<List<dynamic>> trips;
 
   @override
   void initState() {
     super.initState();
-    _loadTrips();
+    trips = ApiService.getTrips();
   }
 
-  void _loadTrips() {
-    _tripsFuture = ApiService.getTrips();
+  @override
+  void didUpdateWidget(covariant HomeScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active) trips = ApiService.getTrips();
   }
 
-  Future<void> _refreshTrips() async {
-    setState(() {
-      _loadTrips();
-    });
-
+  Future<void> refresh() async {
+    setState(() => trips = ApiService.getTrips());
     try {
-      await _tripsFuture;
+      await trips;
     } catch (_) {
-      // FutureBuilder wyświetli błąd połączenia.
+      // FutureBuilder wyświetli błąd.
     }
   }
 
-  Future<void> _createTrip() async {
+  Future<void> createTrip() async {
     final created = await Navigator.push<bool>(
       context,
-      MaterialPageRoute(builder: (context) => const CreateTripScreen()),
+      MaterialPageRoute(builder: (_) => const CreateTripScreen()),
     );
-
-    if (!mounted) return;
-
-    if (created == true) {
-      await _refreshTrips();
-    }
+    if (mounted && created == true) await refresh();
   }
 
   @override
@@ -60,13 +54,12 @@ class _HomeScreenState extends State<HomeScreen> {
         centerTitle: true,
       ),
       body: RefreshIndicator(
-        onRefresh: _refreshTrips,
+        onRefresh: refresh,
         child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(20),
           children: [
             const SizedBox(height: 12),
-
-            // BANER POWITALNY
             Container(
               padding: const EdgeInsets.all(24),
               decoration: BoxDecoration(
@@ -88,76 +81,51 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                   SizedBox(height: 12),
                   Text(
-                    'Planuj wspólnie, odkrywaj atrakcje '
-                    'i rozliczaj wydatki bez stresu.',
+                    'Planuj wspólnie, odkrywaj atrakcje i rozliczaj wydatki bez stresu.',
                     style: TextStyle(fontSize: 15),
                   ),
                 ],
               ),
             ),
-
             const SizedBox(height: 24),
-
-            // TWORZENIE PODRÓŻY
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: _createTrip,
-                icon: const Icon(Icons.add),
-                label: const Text('Utwórz nową podróż'),
-              ),
+            FilledButton.icon(
+              onPressed: createTrip,
+              icon: const Icon(Icons.add),
+              label: const Text('Utwórz nową podróż'),
             ),
-
             const SizedBox(height: 32),
-
             Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                const Text(
-                  'Moje podróże',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                const Expanded(
+                  child: Text(
+                    'Moje podróże',
+                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                  ),
                 ),
-                IconButton(
-                  onPressed: _refreshTrips,
-                  icon: const Icon(Icons.refresh),
-                ),
+                IconButton(onPressed: refresh, icon: const Icon(Icons.refresh)),
               ],
             ),
-
             const SizedBox(height: 12),
-
-            // PODRÓŻE Z BAZY DANYCH
             FutureBuilder<List<dynamic>>(
-              future: _tripsFuture,
+              future: trips,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
-                  return const Center(
-                    child: Padding(
-                      padding: EdgeInsets.all(24),
-                      child: CircularProgressIndicator(),
-                    ),
-                  );
+                  return const Center(child: CircularProgressIndicator());
                 }
-
                 if (snapshot.hasError) {
                   return Card(
                     child: ListTile(
                       leading: const Icon(Icons.error_outline),
                       title: const Text('Nie udało się pobrać podróży'),
-                      subtitle: const Text(
-                        'Sprawdź, czy FastAPI jest uruchomione.',
-                      ),
                       trailing: IconButton(
-                        onPressed: _refreshTrips,
+                        onPressed: refresh,
                         icon: const Icon(Icons.refresh),
                       ),
                     ),
                   );
                 }
-
-                final trips = snapshot.data ?? [];
-
-                if (trips.isEmpty) {
+                final rows = snapshot.data ?? [];
+                if (rows.isEmpty) {
                   return const Card(
                     child: ListTile(
                       leading: Icon(Icons.luggage_outlined),
@@ -166,31 +134,18 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                   );
                 }
-
                 return Column(
-                  children: trips.map((item) {
+                  children: rows.map((item) {
                     final trip = item as Map<String, dynamic>;
-
-                    final title = trip['title']?.toString() ?? 'Podróż';
-
-                    final destination = trip['destination']?.toString() ?? '';
-
-                    final startDate = trip['start_date']?.toString() ?? '';
-
-                    final endDate = trip['end_date']?.toString() ?? '';
-
                     return Card(
                       margin: const EdgeInsets.only(bottom: 12),
                       child: ListTile(
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (context) =>
-                                  TripDetailsScreen(trip: trip),
-                            ),
-                          );
-                        },
+                        onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => TripDetailsScreen(trip: trip),
+                          ),
+                        ),
                         contentPadding: const EdgeInsets.all(14),
                         leading: const CircleAvatar(
                           backgroundColor: Color(0xFFFCE8F0),
@@ -200,10 +155,12 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
                         title: Text(
-                          title,
+                          trip['title'] as String,
                           style: const TextStyle(fontWeight: FontWeight.bold),
                         ),
-                        subtitle: Text('$destination\n$startDate – $endDate'),
+                        subtitle: Text(
+                          '${trip['destination']}\n${trip['start_date']} – ${trip['end_date']}',
+                        ),
                         isThreeLine: true,
                         trailing: const Icon(Icons.chevron_right),
                       ),

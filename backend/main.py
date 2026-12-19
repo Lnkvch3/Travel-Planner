@@ -38,6 +38,7 @@ from schemas import (
 )
 from expense_routes import router as expense_router
 from models import Expense, ExpenseShare
+from schemas import AttractionEdit
 app = FastAPI(title="Travel Planner API")
 app.include_router(expense_router)
 # =====================================
@@ -1209,3 +1210,217 @@ def route_directions(request: RouteDirectionsRequest):
             status_code=503,
             detail=str(error),
         )
+# =====================================
+# EDYCJA PODRÓŻY
+# =====================================
+
+@app.put(
+    "/trips/{trip_id}",
+    response_model=TripResponse
+)
+def update_trip(
+    trip_id: int,
+    data: TripCreate,
+    db: Session = Depends(get_db)
+):
+    trip = (
+        db.query(Trip)
+        .filter(Trip.id == trip_id)
+        .with_for_update()
+        .first()
+    )
+
+    if trip is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Nie znaleziono podróży"
+        )
+
+    attractions = (
+        db.query(Attraction)
+        .filter(Attraction.trip_id == trip_id)
+        .all()
+    )
+
+    for attraction in attractions:
+        if attraction.visit_date is not None:
+            if not (
+                data.start_date
+                <= attraction.visit_date
+                <= data.end_date
+            ):
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        "Nowy termin nie obejmuje wszystkich "
+                        "zaplanowanych atrakcji"
+                    )
+                )
+
+    plans = (
+        db.query(DayPlan)
+        .filter(DayPlan.trip_id == trip_id)
+        .all()
+    )
+
+    for plan in plans:
+        if not (
+            data.start_date
+            <= plan.plan_date
+            <= data.end_date
+        ):
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "Nowy termin nie obejmuje "
+                    "zapisanych planów zwiedzania"
+                )
+            )
+
+    for field, value in data.model_dump().items():
+        setattr(trip, field, value)
+
+    db.commit()
+    db.refresh(trip)
+
+    return trip
+
+
+# =====================================
+# USUWANIE PODRÓŻY
+# =====================================
+
+@app.delete(
+    "/trips/{trip_id}",
+    status_code=204
+)
+def delete_trip(
+    trip_id: int,
+    db: Session = Depends(get_db)
+):
+    trip = (
+        db.query(Trip)
+        .filter(Trip.id == trip_id)
+        .with_for_update()
+        .first()
+    )
+
+    if trip is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Nie znaleziono podróży"
+        )
+
+    # Najpierw usuwamy wydatki i ich udziały.
+    expenses = (
+        db.query(Expense)
+        .filter(Expense.trip_id == trip_id)
+        .all()
+    )
+
+    for expense in expenses:
+        db.delete(expense)
+
+    db.flush()
+
+    # Następnie plany i elementy planów.
+    plans = (
+        db.query(DayPlan)
+        .filter(DayPlan.trip_id == trip_id)
+        .all()
+    )
+
+    for plan in plans:
+        db.delete(plan)
+
+    db.flush()
+
+    # Usuwamy atrakcje.
+    db.query(Attraction).filter(
+        Attraction.trip_id == trip_id
+    ).delete(synchronize_session=False)
+
+    # Usuwamy powiązania uczestników z podróżą.
+    db.query(TripParticipant).filter(
+        TripParticipant.trip_id == trip_id
+    ).delete(synchronize_session=False)
+
+    # Na końcu usuwamy samą podróż.
+    db.query(Trip).filter(
+        Trip.id == trip_id
+    ).delete(synchronize_session=False)
+
+    db.commit()
+
+
+# =====================================
+# EDYCJA ATRAKCJI
+# =====================================
+
+@app.patch(
+    "/trips/{trip_id}/attractions/{attraction_id}",
+    response_model=AttractionResponse
+)
+def update_attraction(
+    trip_id: int,
+    attraction_id: int,
+    data: AttractionEdit,
+    db: Session = Depends(get_db)
+):
+    trip = (
+        db.query(Trip)
+        .filter(Trip.id == trip_id)
+        .with_for_update()
+        .first()
+    )
+
+    if trip is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Nie znaleziono podróży"
+        )
+
+    attraction = (
+        db.query(Attraction)
+        .filter(
+            Attraction.id == attraction_id,
+            Attraction.trip_id == trip_id
+        )
+        .first()
+    )
+
+    if attraction is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Nie znaleziono atrakcji"
+        )
+
+    if not (
+        trip.start_date
+        <= data.visit_date
+        <= trip.end_date
+    ):
+        raise HTTPException(
+            status_code=422,
+            detail="Data atrakcji jest poza terminem podróży"
+        )
+
+    old_date = attraction.visit_date
+
+    invalidate_day_plan(db, trip_id, old_date)
+
+    if data.visit_date != old_date:
+        invalidate_day_plan(
+            db,
+            trip_id,
+            data.visit_date
+        )
+
+    attraction.name = data.name
+    attraction.description = data.description
+    attraction.visit_date = data.visit_date
+
+    db.commit()
+    db.refresh(attraction)
+
+    return attraction

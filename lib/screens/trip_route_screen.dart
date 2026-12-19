@@ -65,7 +65,7 @@ class _TripRouteScreenState extends State<TripRouteScreen> {
     for (
       var day = start;
       !day.isAfter(end);
-      day = day.add(const Duration(days: 1))
+      day = DateTime(day.year, day.month, day.day + 1)
     ) {
       days.add(day);
     }
@@ -139,7 +139,9 @@ class _TripRouteScreenState extends State<TripRouteScreen> {
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Usuń atrakcję'),
-        content: Text('Czy na pewno chcesz usunąć atrakcję "$attractionName"?'),
+        content: Text(
+          'Czy na pewno chcesz usunąć atrakcję "$attractionName"? Zapisany plan tego dnia również zostanie usunięty.',
+        ),
         actions: [
           TextButton(
             onPressed: () {
@@ -229,6 +231,103 @@ class _TripRouteScreenState extends State<TripRouteScreen> {
     }
   }
 
+  Future<void> editAttraction(Map<String, dynamic> item) async {
+    var name = item['name'] as String;
+    var description = item['description'] as String? ?? '';
+    var date = item['visit_date'] as String;
+    final days = tripDays;
+    final form = GlobalKey<FormState>();
+    final accepted = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Edytuj atrakcję'),
+        scrollable: true,
+        content: Form(
+          key: form,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextFormField(
+                initialValue: name,
+                maxLength: 200,
+                decoration: const InputDecoration(labelText: 'Nazwa atrakcji'),
+                validator: (v) =>
+                    (v ?? '').trim().isEmpty ? 'Podaj nazwę' : null,
+                onChanged: (v) => name = v,
+              ),
+              TextFormField(
+                initialValue: description,
+                minLines: 2,
+                maxLines: 5,
+                decoration: const InputDecoration(labelText: 'Opis'),
+                onChanged: (v) => description = v,
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: date,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                  labelText: 'Dzień zwiedzania',
+                ),
+                items: [
+                  for (final day in days)
+                    DropdownMenuItem(
+                      value: apiDate(day),
+                      child: Text(formatDate(day)),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value != null) date = value;
+                },
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Zmiana usunie zapisany plan tego dnia. Przeniesienie atrakcji usunie plany obu dni. Pozostałe atrakcje zostaną zachowane.',
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Anuluj'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(ctx, true);
+            },
+            child: const Text('Zapisz zmiany'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || accepted != true) return;
+    if (name.trim() == item['name'] &&
+        description.trim() == (item['description'] ?? '') &&
+        date == item['visit_date']) {
+      return;
+    }
+    setState(() => isLoading = true);
+    try {
+      await ApiService.updateAttraction(
+        tripId: tripId,
+        attractionId: item['id'] as int,
+        name: name.trim(),
+        description: description.trim(),
+        visitDate: date,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Zapisano zmiany atrakcji')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Nie potwierdzono zapisu. $e')));
+    }
+    if (mounted) await loadAttractions();
+  }
+
   // KARTA JEDNEGO DNIA PODRÓŻY
   Widget buildDayCard(DateTime day) {
     final date = apiDate(day);
@@ -290,11 +389,24 @@ class _TripRouteScreenState extends State<TripRouteScreen> {
                 subtitle: description != null && description.isNotEmpty
                     ? Text(description)
                     : null,
-                trailing: IconButton(
-                  icon: const Icon(Icons.delete_outline),
-                  tooltip: 'Usuń atrakcję',
-                  onPressed: () {
-                    confirmDeleteAttraction(attractionId, attractionName);
+                trailing: PopupMenuButton<String>(
+                  tooltip: 'Opcje atrakcji',
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                      value: 'edit',
+                      child: Text('Edytuj lub przenieś'),
+                    ),
+                    PopupMenuItem(
+                      value: 'delete',
+                      child: Text('Usuń atrakcję'),
+                    ),
+                  ],
+                  onSelected: (action) {
+                    if (action == 'edit') {
+                      editAttraction(attraction as Map<String, dynamic>);
+                    } else {
+                      confirmDeleteAttraction(attractionId, attractionName);
+                    }
                   },
                 ),
               );
