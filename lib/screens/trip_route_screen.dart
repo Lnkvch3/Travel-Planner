@@ -1,3 +1,5 @@
+import 'travel_design.dart';
+import 'daily_map.dart';
 import 'package:flutter/material.dart';
 
 import '../services/api_service.dart';
@@ -42,6 +44,7 @@ class _TripRouteScreenState extends State<TripRouteScreen> {
 
       setState(() {
         attractions = result;
+        saved = readPlan();
         isLoading = false;
       });
     } catch (e) {
@@ -328,196 +331,295 @@ class _TripRouteScreenState extends State<TripRouteScreen> {
     if (mounted) await loadAttractions();
   }
 
-  // KARTA JEDNEGO DNIA PODRÓŻY
-  Widget buildDayCard(DateTime day) {
-    final date = apiDate(day);
+  int index = 0;
+  late Future<Map<String, dynamic>?> saved;
 
-    final dayAttractions = attractions.where((attraction) {
-      return attraction['visit_date'] == date;
-    }).toList();
+  Future<Map<String, dynamic>?> readPlan() {
+    final future = ApiService.getDayPlan(
+      tripId: tripId,
+      planDate: apiDate(tripDays[index]),
+    );
+    future.ignore();
+    return future;
+  }
 
-    final attractionsWithGps = dayAttractions.where((attraction) {
-      final lat = double.tryParse(attraction['latitude']?.toString() ?? '');
-      final lon = double.tryParse(attraction['longitude']?.toString() ?? '');
-      return lat != null && lon != null;
-    }).length;
+  void select(int i) {
+    setState(() {
+      index = i;
+      saved = readPlan();
+    });
+  }
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 16),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // DATA
-            Text(
-              formatDate(day),
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
-            ),
+  Future<void> calendar() async {
+    final days = tripDays;
+    final result = await showDatePicker(
+      context: context,
+      initialDate: days[index],
+      firstDate: days.first,
+      lastDate: days.last,
+      helpText: 'Wybierz dzień podróży',
+    );
+    if (!mounted || result == null) return;
+    final i = days.indexWhere((d) => DateUtils.isSameDay(d, result));
+    if (i >= 0) select(i);
+  }
 
-            const SizedBox(height: 12),
-
-            // INFORMACJA O BRAKU ATRAKCJI
-            if (dayAttractions.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text(
-                  'Brak atrakcji na ten dzień',
-                  style: TextStyle(color: Colors.grey),
+  Widget stop(dynamic item, bool last) {
+    final name = item['name'].toString();
+    final description = item['description']?.toString() ?? '';
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 24,
+            child: Column(
+              children: [
+                const SizedBox(height: 7),
+                Container(
+                  width: 14,
+                  height: 14,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: coral, width: 2),
+                  ),
                 ),
-              ),
-
-            // LISTA ATRAKCJI
-            ...dayAttractions.map((attraction) {
-              final attractionId = (attraction['id'] as num).toInt();
-
-              final attractionName = attraction['name'].toString();
-
-              final description = attraction['description']?.toString();
-
-              final hasGps =
-                  attraction['latitude'] != null &&
-                  attraction['longitude'] != null;
-
-              return ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(
-                  hasGps ? Icons.place : Icons.place_outlined,
-                  color: const Color(0xFFB85D85),
-                ),
-                title: Text(attractionName),
-                subtitle: description != null && description.isNotEmpty
-                    ? Text(description)
-                    : null,
-                trailing: PopupMenuButton<String>(
-                  tooltip: 'Opcje atrakcji',
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(
-                      value: 'edit',
-                      child: Text('Edytuj lub przenieś'),
+                if (!last)
+                  const Expanded(
+                    child: VerticalDivider(
+                      width: 1,
+                      thickness: 1,
+                      color: Color(0xffdac7c1),
                     ),
-                    PopupMenuItem(
-                      value: 'delete',
-                      child: Text('Usuń atrakcję'),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 17),
+          Expanded(
+            child: Padding(
+              padding: const EdgeInsets.only(bottom: 26),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    name,
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w500,
                     ),
-                  ],
-                  onSelected: (action) {
-                    if (action == 'edit') {
-                      editAttraction(attraction as Map<String, dynamic>);
-                    } else {
-                      confirmDeleteAttraction(attractionId, attractionName);
-                    }
-                  },
-                ),
-              );
-            }),
-
-            const SizedBox(height: 8),
-
-            // DODAWANIE ATRAKCJI
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  openAddAttraction(day);
-                },
-                icon: const Icon(Icons.add),
-                label: const Text('Dodaj atrakcję'),
+                  ),
+                  Text(
+                    "${item['duration_minutes'] ?? 60} min",
+                    style: const TextStyle(
+                      color: Color(0x99000000),
+                      fontSize: 16,
+                    ),
+                  ),
+                  if (description.isNotEmpty)
+                    Text(
+                      description,
+                      maxLines: 3,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                ],
               ),
             ),
-
-            const SizedBox(height: 8),
-            // DOBÓR ATRAKCJI DO DOSTĘPNEGO CZASU
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: dayAttractions.isNotEmpty
-                    ? () {
-                        openDayPlanner(day, dayAttractions);
-                      }
-                    : null,
-                icon: const Icon(Icons.calendar_month),
-                label: const Text('Dobierz atrakcje do czasu'),
-              ),
-            ),
-
-            const SizedBox(height: 8),
-            // OPTYMALIZACJA TRASY
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: attractionsWithGps >= 2
-                    ? () {
-                        openRouteOptimization(day, dayAttractions);
-                      }
-                    : null,
-                icon: const Icon(Icons.route),
-                label: const Text('Optymalizuj trasę'),
-              ),
-            ),
-
-            if (attractionsWithGps < 2)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Do optymalizacji potrzebne są co najmniej '
-                  '2 atrakcje ze współrzędnymi GPS '
-                  '($attractionsWithGps/2).',
-                  style: const TextStyle(fontSize: 12, color: Colors.grey),
-                ),
-              ),
-          ],
-        ),
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Opcje atrakcji',
+            onSelected: (value) {
+              if (value == 'edit') {
+                editAttraction(item as Map<String, dynamic>);
+              } else {
+                confirmDeleteAttraction(item['id'] as int, name);
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'edit', child: Text('Edytuj lub przenieś')),
+              PopupMenuItem(value: 'delete', child: Text('Usuń atrakcję')),
+            ],
+          ),
+        ],
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final tripTitle = widget.trip['title']?.toString() ?? 'Podróż';
-
+    final days = tripDays;
+    final day = days[index];
+    final date = apiDate(day);
+    final rows = attractions.where((e) => e['visit_date'] == date).toList();
+    final gps = rows.where((e) => pointOf(e) != null).length;
     return Scaffold(
-      appBar: AppBar(title: const Text('Plan dni')),
+      appBar: AppBar(
+        title: Text(
+          widget.trip['title'].toString(),
+          style: const TextStyle(fontSize: 17, color: Color(0x99000000)),
+        ),
+      ),
       body: isLoading
           ? const Center(child: CircularProgressIndicator())
           : errorMessage != null
           ? Center(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(errorMessage!, textAlign: TextAlign.center),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: loadAttractions,
-                      child: const Text('Spróbuj ponownie'),
-                    ),
-                  ],
-                ),
+              child: TextButton(
+                onPressed: loadAttractions,
+                child: Text('$errorMessage • Ponów'),
               ),
             )
-          : RefreshIndicator(
-              onRefresh: loadAttractions,
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Text(
-                    tripTitle,
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
+          : SafeArea(
+              child: RefreshIndicator(
+                onRefresh: loadAttractions,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(22, 8, 22, 32),
+                  children: [
+                    Text(
+                      'Plan dnia',
+                      style: heading.copyWith(
+                        fontSize: 36,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
-                  ),
-
-                  const SizedBox(height: 8),
-
-                  const Text('Zaplanuj atrakcje na każdy dzień podróży.'),
-
-                  const SizedBox(height: 24),
-
-                  ...tripDays.map(buildDayCard),
-                ],
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        IconButton(
+                          tooltip: 'Poprzedni dzień',
+                          onPressed: index > 0 ? () => select(index - 1) : null,
+                          icon: const Icon(Icons.chevron_left),
+                        ),
+                        Expanded(
+                          child: TextButton.icon(
+                            onPressed: calendar,
+                            icon: const Icon(
+                              Icons.calendar_today_outlined,
+                              size: 18,
+                            ),
+                            label: Text(
+                              travelDates({
+                                'start_date': date,
+                                'end_date': date,
+                              }),
+                              style: const TextStyle(fontSize: 17, color: wine),
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Następny dzień',
+                          onPressed: index + 1 < days.length
+                              ? () => select(index + 1)
+                              : null,
+                          icon: const Icon(Icons.chevron_right),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 32),
+                    FutureBuilder<Map<String, dynamic>?>(
+                      key: ValueKey(date),
+                      future: saved,
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const LinearProgressIndicator();
+                        }
+                        final plan = snapshot.data;
+                        final ids =
+                            (plan?['selected_attraction_ids'] as List?) ?? [];
+                        final byId = {for (final r in rows) r['id']: r};
+                        final valid =
+                            plan != null && ids.every(byId.containsKey);
+                        final ordered = valid
+                            ? ids.map((id) => byId[id]).toList()
+                            : rows;
+                        final rest = valid
+                            ? rows.where((e) => !ids.contains(e['id'])).toList()
+                            : [];
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (snapshot.hasError || (plan != null && !valid))
+                              TextButton(
+                                onPressed: () => select(index),
+                                child: const Text(
+                                  'Plan niedostępny. Wyświetlam wszystkie miejsca. Ponów',
+                                ),
+                              ),
+                            if (valid)
+                              const Padding(
+                                padding: EdgeInsets.only(bottom: 16),
+                                child: Text('Zapisany plan'),
+                              ),
+                            if (rows.isEmpty)
+                              const Text(
+                                'Dodaj pierwsze miejsce na ten dzień.',
+                              ),
+                            for (int i = 0; i < ordered.length; i++)
+                              stop(ordered[i], i == ordered.length - 1),
+                            if (rest.isNotEmpty)
+                              const Padding(
+                                padding: EdgeInsets.only(bottom: 16),
+                                child: Text(
+                                  'Poza planem',
+                                  style: TextStyle(color: Color(0x99000000)),
+                                ),
+                              ),
+                            for (int i = 0; i < rest.length; i++)
+                              stop(rest[i], i == rest.length - 1),
+                            if (ordered.any((e) => pointOf(e) != null))
+                              OutlinedButton.icon(
+                                onPressed: () => Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => DailyMap(
+                                      rows: ordered,
+                                      plan: valid ? plan : null,
+                                      title: widget.trip['destination']
+                                          .toString(),
+                                      date: formatDate(day),
+                                    ),
+                                  ),
+                                ),
+                                icon: const Icon(Icons.map_outlined),
+                                label: Text(valid ? 'Mapa planu' : 'Mapa dnia'),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: TextButton.icon(
+                        onPressed: () => openAddAttraction(day),
+                        icon: const Icon(Icons.add),
+                        label: const Text('Dodaj miejsce'),
+                      ),
+                    ),
+                    const Divider(height: 32),
+                    OutlinedButton(
+                      onPressed: rows.isEmpty
+                          ? null
+                          : () => openDayPlanner(day, rows),
+                      child: const Text('Dobierz atrakcje do czasu'),
+                    ),
+                    const SizedBox(height: 10),
+                    FilledButton(
+                      onPressed: gps < 2
+                          ? null
+                          : () => openRouteOptimization(day, rows),
+                      child: const Text('Optymalizuj trasę'),
+                    ),
+                    if (gps < 2)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 10),
+                        child: Text(
+                          'Do optymalizacji dodaj dwa miejsca ze współrzędnymi GPS.',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                  ],
+                ),
               ),
             ),
     );

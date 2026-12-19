@@ -1,3 +1,4 @@
+import 'travel_design.dart';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import 'create_trip_screen.dart';
@@ -43,69 +44,54 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted && created == true) await refresh();
   }
 
+  static const greetingName = 'Aniu';
+
   @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text(
-          'Travel Planner',
-          style: TextStyle(fontWeight: FontWeight.bold),
-        ),
-        centerTitle: true,
-      ),
-      body: RefreshIndicator(
+  Widget build(BuildContext context) => Scaffold(
+    body: SafeArea(
+      child: RefreshIndicator(
         onRefresh: refresh,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(18),
           children: [
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.all(24),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFCE8F0),
-                borderRadius: BorderRadius.circular(24),
-              ),
-              child: const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    Icons.travel_explore,
-                    size: 40,
-                    color: Color(0xFFB85D85),
-                  ),
-                  SizedBox(height: 16),
-                  Text(
-                    'Zorganizuj wyjazd.\nCiesz się podróżą.',
-                    style: TextStyle(fontSize: 25, fontWeight: FontWeight.bold),
-                  ),
-                  SizedBox(height: 12),
-                  Text(
-                    'Planuj wspólnie, odkrywaj atrakcje i rozliczaj wydatki bez stresu.',
-                    style: TextStyle(fontSize: 15),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            FilledButton.icon(
-              onPressed: createTrip,
-              icon: const Icon(Icons.add),
-              label: const Text('Utwórz nową podróż'),
-            ),
-            const SizedBox(height: 32),
             Row(
               children: [
-                const Expanded(
+                Transform.rotate(
+                  angle: -0.55,
+                  child: const Icon(Icons.send_rounded, color: coral, size: 30),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
                   child: Text(
-                    'Moje podróże',
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold),
+                    'Travel Planner',
+                    style: heading.copyWith(fontSize: 22),
                   ),
                 ),
-                IconButton(onPressed: refresh, icon: const Icon(Icons.refresh)),
+                CircleAvatar(
+                  backgroundColor: const Color(0xfffcebe6),
+                  foregroundColor: wine,
+                  child: Text(greetingName.characters.first),
+                ),
               ],
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 18),
+            Text(
+              'Cześć, $greetingName!',
+              style: heading.copyWith(fontSize: 37),
+            ),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Expanded(child: Text('Moje podróże', style: heading)),
+                IconButton(
+                  onPressed: refresh,
+                  tooltip: 'Odśwież',
+                  icon: const Icon(Icons.refresh),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
             FutureBuilder<List<dynamic>>(
               future: trips,
               builder: (context, snapshot) {
@@ -113,65 +99,66 @@ class _HomeScreenState extends State<HomeScreen> {
                   return const Center(child: CircularProgressIndicator());
                 }
                 if (snapshot.hasError) {
-                  return Card(
-                    child: ListTile(
-                      leading: const Icon(Icons.error_outline),
-                      title: const Text('Nie udało się pobrać podróży'),
-                      trailing: IconButton(
-                        onPressed: refresh,
-                        icon: const Icon(Icons.refresh),
-                      ),
+                  return TextButton(
+                    onPressed: refresh,
+                    child: const Text(
+                      'Nie udało się pobrać podróży. Spróbuj ponownie',
                     ),
                   );
                 }
-                final rows = snapshot.data ?? [];
-                if (rows.isEmpty) {
-                  return const Card(
-                    child: ListTile(
-                      leading: Icon(Icons.luggage_outlined),
-                      title: Text('Brak podróży'),
-                      subtitle: Text('Utwórz swoją pierwszą podróż!'),
-                    ),
-                  );
-                }
+                final rows = (snapshot.data ?? [])
+                    .cast<Map<String, dynamic>>()
+                    .toList();
+                final today = DateUtils.dateOnly(DateTime.now());
+                bool past(Map<String, dynamic> t) =>
+                    DateTime.parse(t['end_date'] as String).isBefore(today);
+                rows.sort((a, b) {
+                  if (past(a) != past(b)) return past(a) ? 1 : -1;
+                  return past(a)
+                      ? (b['end_date'] as String).compareTo(
+                          a['end_date'] as String,
+                        )
+                      : (a['start_date'] as String).compareTo(
+                          b['start_date'] as String,
+                        );
+                });
                 return Column(
-                  children: rows.map((item) {
-                    final trip = item as Map<String, dynamic>;
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: ListTile(
-                        onTap: () => Navigator.push(
+                  children: [
+                    if (rows.isEmpty)
+                      const Padding(
+                        padding: EdgeInsets.all(22),
+                        child: Text('Zaplanuj swój pierwszy wyjazd.'),
+                      ),
+                    for (final trip in rows)
+                      TravelCard(
+                        trip: trip,
+                        open: () => Navigator.push(
                           context,
                           MaterialPageRoute(
                             builder: (_) => TripDetailsScreen(trip: trip),
                           ),
                         ),
-                        contentPadding: const EdgeInsets.all(14),
-                        leading: const CircleAvatar(
-                          backgroundColor: Color(0xFFFCE8F0),
-                          child: Icon(
-                            Icons.flight_takeoff,
-                            color: Color(0xFFB85D85),
-                          ),
-                        ),
-                        title: Text(
-                          trip['title'] as String,
-                          style: const TextStyle(fontWeight: FontWeight.bold),
-                        ),
-                        subtitle: Text(
-                          '${trip['destination']}\n${trip['start_date']} – ${trip['end_date']}',
-                        ),
-                        isThreeLine: true,
-                        trailing: const Icon(Icons.chevron_right),
                       ),
-                    );
-                  }).toList(),
+                  ],
                 );
               },
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: createTrip,
+              style: FilledButton.styleFrom(
+                backgroundColor: const Color(0xffb74738),
+                foregroundColor: Colors.white,
+              ),
+              icon: const Icon(Icons.add, size: 27),
+              label: const Text(
+                'Nowa podróż',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
+              ),
             ),
           ],
         ),
       ),
-    );
-  }
+    ),
+  );
 }

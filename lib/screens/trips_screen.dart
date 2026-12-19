@@ -1,3 +1,4 @@
+import 'travel_design.dart';
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import 'create_trip_screen.dart';
@@ -140,33 +141,25 @@ class _TripsScreenState extends State<TripsScreen> {
   }
 
   Widget tripCard(Map<String, dynamic> trip) {
-    return Card(
-      margin: const EdgeInsets.only(bottom: 12),
-      child: ListTile(
-        onTap: () => Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => TripDetailsScreen(trip: trip)),
-        ),
-        leading: const Icon(Icons.flight_takeoff, color: Color(0xFFB85D85)),
-        title: Text(trip['title'] as String),
-        subtitle: Text(
-          '${trip['destination']}\n${trip['start_date']} – ${trip['end_date']}',
-        ),
-        isThreeLine: true,
-        trailing: PopupMenuButton<_Action>(
-          tooltip: 'Opcje podróży',
-          onSelected: (action) {
-            if (action == _Action.edit) {
-              edit(trip);
-            } else {
-              remove(trip);
-            }
-          },
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: _Action.edit, child: Text('Edytuj podróż')),
-            PopupMenuItem(value: _Action.delete, child: Text('Usuń podróż')),
-          ],
-        ),
+    return TravelCard(
+      trip: trip,
+      open: () => Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => TripDetailsScreen(trip: trip)),
+      ),
+      menu: PopupMenuButton<_Action>(
+        tooltip: 'Opcje podróży',
+        onSelected: (action) {
+          if (action == _Action.edit) {
+            edit(trip);
+          } else {
+            remove(trip);
+          }
+        },
+        itemBuilder: (_) => const [
+          PopupMenuItem(value: _Action.edit, child: Text('Edytuj podróż')),
+          PopupMenuItem(value: _Action.delete, child: Text('Usuń podróż')),
+        ],
       ),
     );
   }
