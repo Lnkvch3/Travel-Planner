@@ -1,6 +1,10 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 
+class StaleDayPlanException implements Exception {
+  const StaleDayPlanException();
+}
+
 class ApiService {
   static const String baseUrl = String.fromEnvironment(
     'API_BASE_URL',
@@ -114,6 +118,9 @@ class ApiService {
         'Wygeneruj plan ponownie.',
       );
     }
+    if (response.statusCode == 409) {
+      throw const StaleDayPlanException();
+    }
     throw Exception('Błąd pobierania planu dnia: ${response.statusCode}');
   }
   // =====================================
@@ -183,11 +190,7 @@ class ApiService {
       '$baseUrl/places/search',
     ).replace(queryParameters: {'q': trimmedQuery});
 
-    print('Wyszukiwanie miasta: $uri');
-
     final response = await http.get(uri).timeout(const Duration(seconds: 45));
-
-    print('Status wyszukiwania: ${response.statusCode}');
 
     if (response.statusCode == 200) {
       final data = jsonDecode(utf8.decode(response.bodyBytes)) as List<dynamic>;
@@ -315,5 +318,108 @@ class ApiService {
     return Map<String, dynamic>.from(
       jsonDecode(utf8.decode(response.bodyBytes)) as Map,
     );
+  }
+
+  static Future<dynamic> _expenseRequest(
+    String method,
+    String path, {
+    Map<String, dynamic>? body,
+  }) async {
+    final request = http.Request(method, Uri.parse('$baseUrl$path'));
+
+    if (body != null) {
+      request.headers['Content-Type'] = 'application/json';
+      request.body = jsonEncode(body);
+    }
+
+    final response = await (() async {
+      final streamed = await client.send(request);
+      return http.Response.fromStream(streamed);
+    })().timeout(const Duration(seconds: 30));
+
+    final responseText = utf8.decode(response.bodyBytes);
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      String message = 'Błąd serwera: ${response.statusCode}';
+
+      try {
+        final data = jsonDecode(responseText);
+        if (data is Map && data['detail'] is String) {
+          message = data['detail'] as String;
+        }
+      } catch (_) {}
+
+      throw Exception(message);
+    }
+
+    if (responseText.isEmpty) return null;
+
+    return jsonDecode(responseText);
+  }
+
+  static Future<List<Map<String, dynamic>>> getExpenseMembers(
+    int tripId,
+  ) async {
+    final data = await _expenseRequest('GET', '/trips/$tripId/participants');
+
+    return (data as List)
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
+  static Future<void> addExpenseMember({
+    required int tripId,
+    required String username,
+    required String email,
+  }) async {
+    await _expenseRequest(
+      'POST',
+      '/trips/$tripId/participants',
+      body: {'username': username, 'email': email},
+    );
+  }
+
+  static Future<void> deleteExpenseMember({
+    required int tripId,
+    required int participantId,
+  }) async {
+    await _expenseRequest(
+      'DELETE',
+      '/trips/$tripId/participants/$participantId',
+    );
+  }
+
+  static Future<List<Map<String, dynamic>>> getExpenses(int tripId) async {
+    final data = await _expenseRequest('GET', '/trips/$tripId/expenses');
+
+    return (data as List)
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
+  static Future<void> createExpense({
+    required int tripId,
+    required String title,
+    required int amountInCents,
+    required int paidByParticipantId,
+    required List<int> participantIds,
+  }) async {
+    await _expenseRequest(
+      'POST',
+      '/trips/$tripId/expenses',
+      body: {
+        'title': title,
+        'amount_in_cents': amountInCents,
+        'paid_by_participant_id': paidByParticipantId,
+        'participant_ids': participantIds,
+      },
+    );
+  }
+
+  static Future<void> deleteExpense({
+    required int tripId,
+    required int expenseId,
+  }) async {
+    await _expenseRequest('DELETE', '/trips/$tripId/expenses/$expenseId');
   }
 }

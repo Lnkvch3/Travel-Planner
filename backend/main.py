@@ -36,7 +36,10 @@ from schemas import (
     DayPlanSave,
     DayPlanResponse
 )
+from expense_routes import router as expense_router
+from models import Expense, ExpenseShare
 app = FastAPI(title="Travel Planner API")
+app.include_router(expense_router)
 # =====================================
 # CACHE ATRAKCJI — 24 GODZINY
 # =====================================
@@ -193,26 +196,66 @@ def add_participant(
     )
 @app.delete(
     "/trips/{trip_id}/participants/{participant_id}",
-    status_code=204,
+    status_code=204
 )
 def delete_participant(
     trip_id: int,
     participant_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db)
 ):
+    trip = (
+        db.query(Trip)
+        .filter(Trip.id == trip_id)
+        .with_for_update()
+        .first()
+    )
+
+    if trip is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Nie znaleziono podróży"
+        )
+
     participant = (
         db.query(TripParticipant)
         .filter(
             TripParticipant.id == participant_id,
-            TripParticipant.trip_id == trip_id,
+            TripParticipant.trip_id == trip_id
         )
         .first()
     )
+
     if participant is None:
         raise HTTPException(
             status_code=404,
-            detail="Nie znaleziono uczestnika",
+            detail="Nie znaleziono uczestnika"
         )
+
+    paid_expense = (
+        db.query(Expense)
+        .filter(
+            Expense.paid_by_participant_id == participant_id
+        )
+        .first()
+    )
+
+    expense_share = (
+        db.query(ExpenseShare)
+        .filter(
+            ExpenseShare.participant_id == participant_id
+        )
+        .first()
+    )
+
+    if paid_expense is not None or expense_share is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "Nie można usunąć uczestnika "
+                "powiązanego z wydatkami"
+            )
+        )
+
     db.delete(participant)
     db.commit()
 @app.get(
@@ -239,6 +282,29 @@ def get_attractions(
         )
         .all()
     )
+
+def invalidate_day_plan(
+    db: Session,
+    trip_id: int,
+    plan_date: date | None
+):
+    if plan_date is None:
+        return
+
+    plan = (
+        db.query(DayPlan)
+        .filter(
+            DayPlan.trip_id == trip_id,
+            DayPlan.plan_date == plan_date
+        )
+        .first()
+    )
+
+    if plan is not None:
+        db.delete(plan)
+        db.flush()
+
+
 @app.post(
     "/trips/{trip_id}/attractions",
     response_model=AttractionResponse,
@@ -249,12 +315,19 @@ def add_attraction(
     attraction: AttractionCreate,
     db: Session = Depends(get_db),
 ):
-    trip = db.query(Trip).filter(Trip.id == trip_id).first()
+    trip = (
+        db.query(Trip)
+        .filter(Trip.id == trip_id)
+        .with_for_update()
+        .first()
+    )
+
     if trip is None:
         raise HTTPException(
             status_code=404,
             detail="Nie znaleziono podróży",
         )
+
     if (
         attraction.visit_date is not None
         and not (
@@ -267,14 +340,31 @@ def add_attraction(
             status_code=422,
             detail="Data atrakcji musi mieścić się w terminie podróży",
         )
+
     new_attraction = Attraction(
         trip_id=trip_id,
         **attraction.model_dump(),
     )
+
+    invalidate_day_plan(
+        db,
+        trip_id,
+        attraction.visit_date
+    )
+
     db.add(new_attraction)
     db.commit()
     db.refresh(new_attraction)
+
     return new_attraction
+# NOWA FUNKCJA — KONIEC
+
+
+@app.post(
+    "/trips/{trip_id}/attractions",
+    response_model=AttractionResponse,
+    status_code=201,
+)
 @app.delete(
     "/trips/{trip_id}/attractions/{attraction_id}",
     status_code=204,
@@ -284,6 +374,19 @@ def delete_attraction(
     attraction_id: int,
     db: Session = Depends(get_db),
 ):
+    trip = (
+        db.query(Trip)
+        .filter(Trip.id == trip_id)
+        .with_for_update()
+        .first()
+    )
+
+    if trip is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Nie znaleziono podróży",
+        )
+
     attraction = (
         db.query(Attraction)
         .filter(
@@ -292,11 +395,19 @@ def delete_attraction(
         )
         .first()
     )
+
     if attraction is None:
         raise HTTPException(
             status_code=404,
             detail="Nie znaleziono atrakcji",
         )
+
+    invalidate_day_plan(
+        db,
+        trip_id,
+        attraction.visit_date
+    )
+
     db.delete(attraction)
     db.commit()
 # =====================================
@@ -379,30 +490,7 @@ def build_day_plan_response(
         attraction_map[attraction_id].priority
         for attraction_id in selected_ids
     )
-        # Sprawdzenie aktualności zapisanej trasy
-    if plan.include_travel_time:
-        if (
-            not selected_ids
-            or plan.start_attraction_id is None
-            or plan.end_attraction_id is None
-            or selected_ids[0] != plan.start_attraction_id
-            or (
-                not plan.return_to_start
-                and selected_ids[-1] != plan.end_attraction_id
-            )
-            or len(selected_ids) != len(plan.items)
-            or (
-                total_minutes * 60 + plan.travel_seconds
-                > plan.available_minutes * 60
-            )
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    "Zapisany plan jest nieaktualny. "
-                    "Wygeneruj plan ponownie."
-                )
-            )
+    
 
     return DayPlanResponse(
         id=plan.id,

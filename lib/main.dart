@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 
 import 'screens/home_screen.dart';
@@ -19,9 +18,7 @@ class TravelPlannerApp extends StatelessWidget {
       title: 'Travel Planner',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFFD889A8),
-        ),
+        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFFD889A8)),
         scaffoldBackgroundColor: const Color(0xFFFFFAFC),
         useMaterial3: true,
         appBarTheme: const AppBarTheme(
@@ -33,9 +30,7 @@ class TravelPlannerApp extends StatelessWidget {
           elevation: 0,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(20),
-            side: const BorderSide(
-              color: Color(0xFFF3E6EC),
-            ),
+            side: const BorderSide(color: Color(0xFFF3E6EC)),
           ),
         ),
       ),
@@ -54,20 +49,17 @@ class MainNavigation extends StatefulWidget {
 class _MainNavigationState extends State<MainNavigation> {
   int _selectedIndex = 0;
 
-  final List<Widget> _screens = const [
-    HomeScreen(),
-    TripsScreen(),
-    ItineraryScreen(),
-    ExpensesScreen(),
+  List<Widget> get _screens => [
+    const HomeScreen(),
+    const TripsScreen(),
+    const ItineraryScreen(),
+    ExpensesScreen(active: _selectedIndex == 3),
   ];
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: IndexedStack(
-        index: _selectedIndex,
-        children: _screens,
-      ),
+      body: IndexedStack(index: _selectedIndex, children: _screens),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _selectedIndex,
         onDestinationSelected: (index) {

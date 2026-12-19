@@ -113,6 +113,22 @@ class _DayPlannerScreenState extends State<DayPlannerScreen> {
       if (data != null) {
         applySavedPlan(data);
       }
+    } on StaleDayPlanException {
+      if (!mounted) return;
+
+      setState(() {
+        invalidatePlan();
+        loadError = null;
+      });
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Zapisany plan jest nieaktualny. '
+            'Wygeneruj plan ponownie.',
+          ),
+        ),
+      );
     } catch (error) {
       if (!mounted) return;
 

@@ -278,3 +278,78 @@ class DayPlanItem(Base):
             name="ck_day_plan_position"
         ),
     )
+class Expense(Base):
+    __tablename__ = "expenses"
+
+    id = Column(Integer, primary_key=True)
+
+    trip_id = Column(
+        Integer,
+        ForeignKey("trips.id", ondelete="CASCADE"),
+        nullable=False
+    )
+
+    title = Column(String(200), nullable=False)
+
+    amount_in_cents = Column(Integer, nullable=False)
+
+    paid_by_participant_id = Column(
+        Integer,
+        ForeignKey("trip_participants.id", ondelete="RESTRICT"),
+        nullable=False
+    )
+
+    created_at = Column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
+
+    shares = relationship(
+        "ExpenseShare",
+        back_populates="expense",
+        cascade="all, delete-orphan",
+        order_by="ExpenseShare.position"
+    )
+
+    __table_args__ = (
+        CheckConstraint(
+            "amount_in_cents > 0",
+            name="ck_expense_positive_amount"
+        ),
+    )
+
+
+class ExpenseShare(Base):
+    __tablename__ = "expense_shares"
+
+    expense_id = Column(
+        Integer,
+        ForeignKey("expenses.id", ondelete="CASCADE"),
+        primary_key=True
+    )
+
+    participant_id = Column(
+        Integer,
+        ForeignKey("trip_participants.id", ondelete="RESTRICT"),
+        primary_key=True
+    )
+
+    position = Column(Integer, nullable=False)
+
+    expense = relationship(
+        "Expense",
+        back_populates="shares"
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "expense_id",
+            "position",
+            name="uq_expense_share_position"
+        ),
+        CheckConstraint(
+            "position >= 0",
+            name="ck_expense_share_position"
+        ),
+    )

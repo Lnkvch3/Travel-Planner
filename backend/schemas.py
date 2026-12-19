@@ -259,3 +259,40 @@ class DayPlanResponse(DayPlanSave):
     plan_date: date
     total_minutes: int
     total_score: int
+class ExpenseCreate(BaseModel):
+    title: str = Field(
+        min_length=1,
+        max_length=200
+    )
+
+    amount_in_cents: int = Field(
+        gt=0,
+        le=1000000000,
+        strict=True
+    )
+
+    paid_by_participant_id: int = Field(gt=0)
+
+    participant_ids: list[int] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def validate_expense(self):
+        self.title = self.title.strip()
+
+        if not self.title:
+            raise ValueError("Nazwa wydatku nie może być pusta")
+
+        if any(pid <= 0 for pid in self.participant_ids):
+            raise ValueError("Niepoprawny identyfikator uczestnika")
+
+        if len(self.participant_ids) != len(set(self.participant_ids)):
+            raise ValueError("Uczestnicy nie mogą się powtarzać")
+
+        return self
+
+
+class ExpenseResponse(ExpenseCreate):
+    id: int
+    trip_id: int
+
+    model_config = ConfigDict(from_attributes=True)
